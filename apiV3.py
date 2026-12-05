@@ -1691,6 +1691,7 @@ def handle_v2proplus(text, text_language, model_name, ref_wav_path, prompt_text,
     # 调用get_tts_wav合成声音
     try:
         def audio_generator_with_cleanup():
+            global nowLoadModelName
             try:
                 # Keep model selection and the entire streaming inference atomic.
                 # StreamingResponse starts consuming this generator after this
