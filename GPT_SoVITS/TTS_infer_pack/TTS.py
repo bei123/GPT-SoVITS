@@ -1654,11 +1654,14 @@ class TTS:
 
         except Exception as e:
             traceback.print_exc()
-            # 必须返回一个空音频, 否则会导致显存不释放。
-            yield 16000, np.zeros(int(16000), dtype=np.int16)
-            # 重置模型, 否则会导致显存释放不完全。
-            del self.t2s_model
-            del self.vits_model
+            # Do NOT yield silence here: StreamingResponse would already be HTTP 200
+            # with a 1s zero wav, which callers misread as success (#2857).
+            # Reload models to release tainted CUDA state, then re-raise.
+            try:
+                del self.t2s_model
+                del self.vits_model
+            except Exception:
+                pass
             self.t2s_model = None
             self.vits_model = None
             self.init_t2s_weights(self.configs.t2s_weights_path)

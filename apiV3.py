@@ -1444,9 +1444,19 @@ def get_tts_wav(ref_wav_path, prompt_text, prompt_language, text, text_language,
             mel2 = norm_spec(mel2)
             if model_version in V5_VERSIONS:
                 fea_todo, ge = vq_model.decode_encp(pred_semantic, phoneme_ids1, refer, ge, speed)
-                cfm_res = synthesize_v5_mel(
-                    vq_model, fea_ref, fea_todo, mel2.to(dtype), sample_steps, cfg_rate
-                ).to(dtype)
+                try:
+                    cfm_res = synthesize_v5_mel(
+                        vq_model, fea_ref, fea_todo, mel2.to(dtype), sample_steps, cfg_rate
+                    ).to(dtype)
+                except Exception as e:
+                    # Surface CFM failures instead of packing silent audio (#2857 residual).
+                    if torch.cuda.is_available():
+                        try:
+                            torch.cuda.synchronize()
+                            torch.cuda.empty_cache()
+                        except Exception:
+                            pass
+                    raise RuntimeError(f"V5 CFM synthesize failed: {e}") from e
             else:
                 T_min = min(mel2.shape[2], fea_ref.shape[2])
                 mel2 = mel2[:, :, :T_min]

@@ -185,7 +185,13 @@ class ModelRunner:
             torch_profiler.start()
             xy_pos = self.decoder.embed(session.x, request.prompts, session.bert_feature)
             xy_dec = self.decoder.h.prefill(xy_pos, kv_cache, session.attn_mask)
-            gather_index = (session.input_pos - 1).long().view(session.bsz, 1, 1)
+            # Clamp against sequence dim in case prefill_len drifts (#2857).
+            gather_index = (
+                (session.input_pos - 1)
+                .clamp_(0, xy_dec.shape[1] - 1)
+                .long()
+                .view(session.bsz, 1, 1)
+            )
             session.prefill_hidden = torch.take_along_dim(xy_dec, gather_index, dim=1)
             torch_profiler.end()
 
@@ -355,6 +361,8 @@ class ModelRunner:
 
                 sample_vals = samples.squeeze(1)
                 write_pos = self.prompt_len_buf[idx_tensor] + self.step_buf[idx_tensor]
+                # Keep token writes inside y_buf even if step tracking drifts.
+                write_pos = write_pos.clamp(0, self.y_buf.shape[1] - 1)
 
                 # Only write for slots that are not already done and not EOS
                 write_mask = (~self.completed_buf[idx_tensor]) & (~eos_mask_all)
@@ -362,10 +370,13 @@ class ModelRunner:
                     write_slots = idx_tensor[write_mask]
                     self.y_buf[write_slots, write_pos[write_mask]] = sample_vals[write_mask]
                     self.input_pos_buf[write_slots] += 1
+                    # Hard cap: never let cache write cursor leave [1, max_seq_length].
+                    self.input_pos_buf[write_slots].clamp_(1, decoder.max_seq_length)
 
                 new_step = self.step_buf[idx_tensor].clone()
                 new_step[write_mask] += 1
-                forced_stop = new_step >= self.max_step_buf[idx_tensor]
+                at_limit = self.input_pos_buf[idx_tensor] >= decoder.max_seq_length
+                forced_stop = (new_step >= self.max_step_buf[idx_tensor]) | at_limit
                 self.step_buf[idx_tensor] = new_step
                 self.completed_buf[idx_tensor] |= eos_mask_all | forced_stop
                 done_slots = idx_tensor[self.completed_buf[idx_tensor]]

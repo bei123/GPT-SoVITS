@@ -46,9 +46,11 @@ class Attention(AttentionABC):
         v = v.view(bsz, seqlen, self.n_head, self.head_dim)
 
         k_cache, v_cache = kv_cache
+        # Clamp seqlens so drifted input_pos cannot ask FA for OOB cache rows (#2857).
+        cache_seqlens = (input_pos - 1).clamp(0, k_cache.shape[1])
 
         attn: Tensor = flash_attn.flash_attn_with_kvcache(  # type: ignore
-            q, k_cache, v_cache, k, v, cache_seqlens=input_pos - 1
+            q, k_cache, v_cache, k, v, cache_seqlens=cache_seqlens
         )
 
         attn = attn.view(bsz, seqlen, self.hidden_dim)

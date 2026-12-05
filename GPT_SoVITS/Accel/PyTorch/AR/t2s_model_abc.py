@@ -97,7 +97,9 @@ class SinePositionalEmbedding(nn.Module):
         """
 
         batch_size = x.shape[0]
-        pe_values = self.pe[torch.arange(batch_size), input_pos - 1]  # (batch_size, embed_dim)
+        # Guard index drift (#2857): keep PE lookup inside precomputed range.
+        pos = (input_pos - 1).clamp_(0, self.pe.shape[1] - 1)
+        pe_values = self.pe[torch.arange(batch_size, device=x.device), pos]
 
         return x * self.x_scale + self.alpha * pe_values.unsqueeze(1)  # (batch_size, 1, embed_dim)
 
@@ -125,10 +127,15 @@ class KVCacheNHD(KVCacheProtocol):
     @staticmethod
     def update(input_pos: Tensor, k_val: Tensor, v_val: Tensor, kv_cache: KVCache):
         # input_pos: [B, ], k_val: [B, 1, H, D]
-
-        index = (input_pos - 1).view(-1, 1, 1, 1).expand_as(k_val).to(torch.int64)  # (bs, 1, num_head, head_dim)
-
+        # Clamp against seq dim to avoid OOB scatter from index drift (#2857).
         k_out, v_out = kv_cache
+        index = (
+            (input_pos - 1)
+            .clamp_(0, k_out.shape[1] - 1)
+            .view(-1, 1, 1, 1)
+            .expand_as(k_val)
+            .to(torch.int64)
+        )
         k_out.scatter_(1, index, k_val)
         v_out.scatter_(1, index, v_val)
 
@@ -172,10 +179,15 @@ class KVCacheHND(KVCacheProtocol):
     @staticmethod
     def update(input_pos: Tensor, k_val: Tensor, v_val: Tensor, kv_cache: KVCache):
         # input_pos: [B, ], k_val: [B, H, 1, D]
-
-        index = (input_pos - 1).view(-1, 1, 1, 1).expand_as(k_val).to(torch.int64)  # (bs, num_head, 1, head_dim)
-
+        # Clamp against seq dim to avoid OOB scatter from index drift (#2857).
         k_out, v_out = kv_cache
+        index = (
+            (input_pos - 1)
+            .clamp_(0, k_out.shape[2] - 1)
+            .view(-1, 1, 1, 1)
+            .expand_as(k_val)
+            .to(torch.int64)
+        )
         k_out.scatter_(2, index, k_val)
         v_out.scatter_(2, index, v_val)
 
